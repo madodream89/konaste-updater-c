@@ -1,8 +1,8 @@
 # konaste-updater-c
 
-Descargador / gestor de actualizaciones en C para los siete títulos de Konami:
+A C downloader and update manager for Konami's seven titles:
 
-| ID CLI | Juego |
+| CLI ID | Game |
 | --- | --- |
 | `sdvx` | SOUND VOLTEX EXCEED GEAR コナステ |
 | `bombergirl` | ボンバーガール |
@@ -12,46 +12,44 @@ Descargador / gestor de actualizaciones en C para los siete títulos de Konami:
 | `gitadora` | GITADORA コナステ |
 | `nostalgia` | ノスタルジア |
 
-El flujo sigue el mismo esquema que el updater oficial:
+The workflow mirrors the official updater:
 
-1. Petición firmada a la API de Eacnet (`SHA256(compressed_request || uint64_be(minutos_epoch) || salt)`).
-2. Descarga del manifiesto (`resource_info`) y verificación de su SHA-256 cuando la API la proporciona.
-3. Sincronización paralela de todos los archivos, con verificación SHA-256 de cada uno y descarga atómica vía `*.part`.
+1. Signed request to the Eacnet API (`SHA256(compressed_request || uint64_be(epoch_minutes) || salt)`).
+2. Manifest download (`resource_info`) with SHA-256 verification whenever the API provides a hash.
+3. Parallel synchronization of every file, with per-file SHA-256 checks and atomic writes through `*.part`.
 
-## Compilación
+## Building
 
-Dependencias: `libcurl`, OpenSSL (`libcrypto`) y pthreads.
+Dependencies: `libcurl`, OpenSSL (`libcrypto`), and pthreads.
 
 ```sh
 make
 ```
 
-El Makefile detecta automáticamente si el sistema tiene `libcurl.so` o solo `libcurl.so.4`. Se incluyen cabeceras compatibles de curl 8.13 en `compat/` para sistemas sin el paquete de desarrollo de curl instalado.
+The Makefile automatically detects whether the system provides `libcurl.so` or only `libcurl.so.4`. Curl 8.13-compatible headers are bundled in `compat/` for systems without the curl development package installed.
 
-Alternativamente:
+Alternatively:
 
 ```sh
 cmake -S . -B build && cmake --build build
 ```
 
-### Paquete portable para Linux
+### Portable Linux bundle
 
-Para crear una carpeta que no necesita instalar libcurl/OpenSSL:
+To produce a folder that does not require libcurl or OpenSSL to be installed:
 
 ```sh
 make portable
 ```
 
-Genera:
+It creates:
 
 ```text
 dist/konaste-updater-linux-x86_64/
 dist/konaste-updater-linux-x86_64.tar.gz
 ```
 
-El binario usa `RPATH=$ORIGIN/lib`, se copian todas las librerías compartidas
-(no glibc) en `lib/` y se incluye `ca-bundle.crt` para HTTPS. Solo necesita una
-glibc compatible con la arquitectura donde se compiló.
+The binary uses `RPATH=$ORIGIN/lib`; all shared libraries except glibc are copied into `lib/`, and `ca-bundle.crt` is bundled for HTTPS. The only requirement is a glibc compatible with the architecture it was built for.
 
 ```sh
 tar -xzf dist/konaste-updater-linux-x86_64.tar.gz
@@ -59,40 +57,39 @@ cd konaste-updater-linux-x86_64
 ./run.sh start sdvx ~/Games/SDVX 12
 ```
 
-## Uso
+## Usage
 
-Sin argumentos se abre el menú interactivo. El primer paso permite elegir el
-idioma (español, inglés o japonés); esa selección se aplica al resto del menú.
+With no arguments, the interactive menu opens. The first step lets you choose a language (Spanish, English, or Japanese), and that choice applies to the rest of the menu.
 
-### Actualización completa
+### Full update
 
 ```sh
 ./konaste-updater --game sdvx --output ~/Games/SDVX --jobs 12
 ```
 
-### Solo obtener la respuesta XML de la API
+### Fetch only the API XML response
 
 ```sh
 ./konaste-updater --game ddr --mode 2 --save-response ddr_response.xml
 ```
 
-La respuesta se decodifica de KBinXML/LZ77 a XML legible.
+The response is decoded from KBinXML/LZ77 into human-readable XML.
 
-### API + descarga del manifiesto (sin descargar los archivos del juego)
+### API and manifest only (no game files)
 
 ```sh
 ./konaste-updater --game bombergirl --mode 3
 ```
 
-Guarda `bombergirl.resource_info.bin` en el directorio actual.
+Saves `bombergirl.resource_info.bin` in the current directory.
 
-### Sincronizar desde un manifiesto local
+### Synchronize from a local manifest
 
 ```sh
 ./konaste-updater --manifest sdvx.resource_info.bin --output ~/Games/SDVX --jobs 8
 ```
 
-### Manifiesto directo con hash esperado
+### Direct manifest URL with an expected hash
 
 ```sh
 ./konaste-updater --manifest-url https://example.com/resource_info.xml \
@@ -102,48 +99,43 @@ Guarda `bombergirl.resource_info.bin` en el directorio actual.
 
 ### beatmania IIDX INFINITAS
 
-El soporte de INFINITAS es automático: el programa descubre los endpoints con
-`getServices`, consulta `getServerClock` y llama a `getResourceInfo`
-(`needlessAuth/GetFile`) usando su propia salt (`fAwHp6G2FLPHN_ZGBhREJG5flt3hNu`)
-y base64 estándar con padding. El manifiesto viene embebido en la respuesta, por
-lo que no es necesario proporcionar una firma manualmente:
+INFINITAS support is automatic: the program discovers the endpoints through `getServices`, queries `getServerClock`, and calls `getResourceInfo` (`needlessAuth/GetFile`) with its own salt (`fAwHp6G2FLPHN_ZGBhREJG5flt3hNu`) and standard padded base64. The manifest is embedded in the response, so no signature needs to be supplied manually:
 
 ```sh
 ./konaste-updater --game iidx --output ~/Games/INFINITAS --jobs 8
 ```
 
-`--signature` y `--salt` siguen disponibles para depuración o para sobrescribir
-los valores por defecto.
+`--signature` and `--salt` remain available for debugging or to override the defaults.
 
-## Opciones principales
+## Main options
 
 ```
 --game ID            sdvx, bombergirl, ddr, iidx, popn, gitadora, nostalgia
---output DIR         carpeta de destino
---manifest FILE      manifiesto local (modo offline)
---manifest-url URL   descargar manifiesto directamente
---manifest-hash HEX  SHA-256 esperado del manifiesto
---save-response FILE guardar la respuesta de la API como XML
---signature HEX      sobrescribir firma Eacnet
---salt TEXT          sobrescribir salt de la firma
---protocol TEXT      sobrescribir protocol_version
---api-url URL        sobrescribir endpoint de la API
---user-agent TEXT    User-Agent HTTP
---proxy URL          proxy HTTP(S)
---lang, --language CODE  idioma: es, en, ja (o KONASTE_LANG)
---jobs N             descargas paralelas (por defecto 8, máximo 64)
---timeout N          timeout HTTP en segundos (por defecto 30)
---retries N          reintentos HTTP (por defecto 3)
---no-verify          no comprobar SHA-256 de archivos ya descargados
---dry-run            listar acciones sin descargar
---quiet              menos salida
---mode N             1=completo, 2=solo API, 3=API+manifiesto, 4=solo sync
---list-games         listar juegos soportados
+--output DIR         destination directory
+--manifest FILE      local manifest (offline mode)
+--manifest-url URL   fetch the manifest directly from a URL
+--manifest-hash HEX  expected SHA-256 of the manifest
+--save-response FILE save the API response as XML
+--signature HEX      override the Eacnet signature
+--salt TEXT          override the signature salt
+--protocol TEXT      override protocol_version
+--api-url URL        override the API endpoint
+--user-agent TEXT    HTTP User-Agent
+--proxy URL          HTTP(S) proxy
+--lang, --language CODE  language: es, en, ja (or KONASTE_LANG)
+--jobs N             parallel downloads (default: 8, max: 64)
+--timeout N          HTTP timeout in seconds (default: 30)
+--retries N          HTTP retries (default: 3)
+--no-verify          skip SHA-256 checks for already downloaded files
+--dry-run            list actions without downloading
+--quiet              reduce output
+--mode N             1=full, 2=API only, 3=API + manifest, 4=sync only
+--list-games         list supported games
 ```
 
-## Idiomas
+## Languages
 
-La interfaz está disponible en español, inglés y japonés:
+The interface is available in Spanish, English, and Japanese:
 
 ```sh
 ./konaste-updater --lang es --help
@@ -151,20 +143,19 @@ La interfaz está disponible en español, inglés y japonés:
 ./konaste-updater --lang ja --help
 ```
 
-`--language` es un alias equivalente a `--lang`:
+`--language` is an alias for `--lang`:
 
 ```sh
 ./konaste-updater --language ja --help
 ```
 
-También se puede fijar con la variable de entorno `KONASTE_LANG`:
+You can also set it via the `KONASTE_LANG` environment variable:
 
 ```sh
 KONASTE_LANG=ja ./konaste-updater --game sdvx --mode 2
 ```
 
-Si ejecutas `./konaste-updater` sin argumentos, el propio binario muestra el
-selector de idioma antes del menú:
+When you run `./konaste-updater` without arguments, the binary displays a language selector before the menu:
 
 ```text
 === IDIOMA / LANGUAGE / 言語 ===
@@ -174,9 +165,7 @@ selector de idioma antes del menú:
 Selecciona / Select / 選択 [1-3]:
 ```
 
-Los tres envoltorios aceptan el idioma como parámetro y también incluyen el
-comando `lang` con selector interactivo. El idioma elegido se guarda en
-`.konaste-session/lang.txt` y se reutiliza en futuras ejecuciones:
+All three wrappers accept the language as a parameter and provide a `lang` command with an interactive selector. The selected language is stored in `.konaste-session/lang.txt` and reused on subsequent runs:
 
 ```sh
 ./run.sh start sdvx ~/Games/SDVX 12 ja
@@ -187,14 +176,11 @@ run.cmd start sdvx "C:\Games\SDVX" 12 ja
 run.cmd lang en
 ```
 
-Si omites el idioma, se usa `KONASTE_LANG`, después el idioma guardado y, si no
-hay ninguno, `es`. Dentro de los envoltorios puedes usar `--lang` o su alias
-`--language` entre los argumentos extra.
+If you omit the language, `KONASTE_LANG` takes priority, followed by the saved language; if neither is set, `es` is used. Within the wrappers, you can pass `--lang` or its alias `--language` among the extra arguments.
 
-## Pausar / reanudar descargas
+## Pause and resume downloads
 
-Se incluyen tres envoltorios con los mismos comandos (`start`, `lang`, `pause`,
-`resume`, `stop`, `status`):
+Three wrappers expose the same commands (`start`, `lang`, `pause`, `resume`, `stop`, `status`):
 
 ```sh
 ./run.sh start sdvx "$HOME/Games/SDVX" 12
@@ -217,51 +203,25 @@ run.cmd status
 run.cmd resume
 ```
 
-Los envoltorios crean una carpeta de sesión `.konaste-session/` con:
+The wrappers create a `.konaste-session/` folder containing:
 
-- `pause.flag`: mientras existe, los workers esperan antes de coger el siguiente archivo.
-- `stop.flag`: mientras existe, los workers terminan de forma limpia.
-- `state.txt`: progreso (`total`, `processed`, `downloaded`, `skipped`, `failed`, `bytes`, `paused`, `stopped`).
-- `download.log`: salida del updater.
+- `pause.flag`: while present, workers wait before picking up the next file.
+- `stop.flag`: while present, workers shut down cleanly.
+- `state.txt`: progress (`total`, `processed`, `downloaded`, `skipped`, `failed`, `bytes`, `paused`, `stopped`).
+- `download.log`: updater output.
 
-La pausa se aplica **entre archivos**: el archivo que se está descargando
-termina antes de detenerse. Al reanudar, el updater vuelve a ejecutarse y omite
-todos los archivos ya verificados, así que continúa desde donde se quedó. Un
-archivo parcial interrumpido se vuelve a descargar desde cero.
+Pausing takes effect **between files**: the file currently downloading finishes before the workers stop. When you resume, the updater runs again and skips every file that has already been verified, so it continues where it left off. An interrupted partial file is downloaded again from scratch.
 
-También se puede controlar el binario directamente:
+You can also control the binary directly:
 
 ```sh
 ./konaste-updater --game sdvx --output ~/Games/SDVX \
   --pause-file pause.flag --stop-file stop.flag --state-file state.txt
 ```
 
-## Notas
+## Notes
 
-- Los seis juegos `konasteapp` comparten la salt
-  `d4BK3JFREkH5WuyTVEJQ2jbS9h2-df4D` y el protocolo `2020090800`.
-- INFINITAS usa otro stack (`eac2dx/infinitas/APIEX/servletex2/...`), protocolo
-  `P2D:2015091800` y base64 estándar con padding.
-- Para INFINITAS, el campo `hash` de la API identifica el `resource_info`; no es
-  el SHA-256 de los bytes KBinXML embebidos, así que el programa lo muestra pero
-  no lo usa como si fuera ese hash.
-- Usa esta herramienta únicamente con copias de juegos que te pertenezcan y
-  respetando los términos de servicio de Konami.
-
-## Subir a GitHub
-
-El repo ya está inicializado en `main` con los archivos preparados. Solo falta
-configurar tu identidad, hacer el commit y añadir el remoto:
-
-```sh
-cd /home/mirai/konaste-updater-c
-git config user.name "TU_NOMBRE"
-git config user.email "TU_EMAIL"
-git commit -m "Initial konaste-updater C implementation"
-git remote add origin https://github.com/TU_USUARIO/TU_REPO.git
-git push -u origin main
-```
-
-`.gitignore` excluye `build/`, `dist/`, sesiones y binarios generados. Para
-distribuir el ejecutable portable, sube `dist/konaste-updater-linux-*.tar.gz` a
-una *Release* de GitHub; así no hace falta versionar librerías en el repo.
+- The six `konasteapp` titles share the salt `d4BK3JFREkH5WuyTVEJQ2jbS9h2-df4D` and protocol `2020090800`.
+- INFINITAS uses a different stack (`eac2dx/infinitas/APIEX/servletex2/...`), the `P2D:2015091800` protocol, and standard padded base64.
+- For INFINITAS, the API's `hash` field identifies the `resource_info`; it is not the SHA-256 of the embedded KBinXML bytes. The program displays it but does not treat it as that hash.
+- Use this tool only with game copies you own, and in compliance with Konami's terms of service.
