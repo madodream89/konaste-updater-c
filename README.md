@@ -1,5 +1,8 @@
 # konaste-updater-c
 
+# Credits
+https://gitgud.io/kordny/bonga-python-updater
+
 A download and update manager written in C for Konami's seven titles:
 
 | CLI ID | Game |
