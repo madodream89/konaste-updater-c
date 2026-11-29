@@ -12,7 +12,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#else
 #include <strings.h>
+#endif
 #include <time.h>
 
 #define LOG(fmt, ...) do { printf(fmt, ##__VA_ARGS__); fflush(stdout); } while (0)

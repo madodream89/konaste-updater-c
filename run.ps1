@@ -34,6 +34,15 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Session = if ($env:KONASTE_SESSION) { $env:KONASTE_SESSION } else { Join-Path $ScriptDir '.konaste-session' }
 $Bin = if ($env:KONASTE_UPDATER) { $env:KONASTE_UPDATER } else { Join-Path $ScriptDir 'konaste-updater.exe' }
 
+$CrtPath = Join-Path $ScriptDir 'ca-bundle.crt'
+if (-not $env:KONASTE_CA_BUNDLE -and (Test-Path $CrtPath)) {
+    $env:KONASTE_CA_BUNDLE = $CrtPath
+}
+$LibDir = Join-Path $ScriptDir 'lib'
+if (Test-Path $LibDir) {
+    $env:PATH = $LibDir + [IO.Path]::PathSeparator + $env:PATH
+}
+
 New-Item -ItemType Directory -Force -Path $Session | Out-Null
 $PauseFile = Join-Path $Session 'pause.flag'
 $StopFile = Join-Path $Session 'stop.flag'

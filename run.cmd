@@ -3,6 +3,8 @@ setlocal EnableDelayedExpansion
 
 rem Wrapper with pause/resume/stop and language selection for konaste-updater (CMD).
 set "SCRIPT_DIR=%~dp0"
+if "%KONASTE_CA_BUNDLE%"=="" if exist "%SCRIPT_DIR%ca-bundle.crt" set "KONASTE_CA_BUNDLE=%SCRIPT_DIR%ca-bundle.crt"
+if exist "%SCRIPT_DIR%lib" set "PATH=%SCRIPT_DIR%lib;%PATH%"
 if "%KONASTE_SESSION%"=="" (
     set "SESSION=%SCRIPT_DIR%.konaste-session"
 ) else (
