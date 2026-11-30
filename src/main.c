@@ -45,7 +45,7 @@ typedef struct {
     int interactive;
     int timeout;
     int retries;
-    int mode; /* 1 full, 2 response only, 3 response + manifest, 4 local sync */
+    int mode; /* 1 full, 2 response only, 3 response + manifest, 4 local sync, 5 save API XML */
 } Options;
 
 typedef struct {
@@ -202,7 +202,8 @@ static int interactive(Options *o) {
     printf("%s", tr("menu_mode2"));
     printf("%s", tr("menu_mode3"));
     printf("%s", tr("menu_mode4"));
-    o->mode = ask_int(tr("menu_mode_prompt"), 1, 4);
+    printf("%s", tr("menu_mode5"));
+    o->mode = ask_int(tr("menu_mode_prompt"), 1, 5);
     if (o->mode == 4 || g == 0) {
         char *m = ask_line(tr("menu_manifest_path"));
         if (m && *m) o->manifest = m; else free(m);
@@ -210,6 +211,16 @@ static int interactive(Options *o) {
             char *u = ask_line(tr("menu_manifest_url"));
             if (u && *u) o->manifest_url = u; else free(u);
         }
+    }
+    if (o->mode == 2 || o->mode == 5) {
+        const char *def = o->game_id ? o->game_id : "response";
+        char prompt[512];
+        char def_name[512];
+        snprintf(def_name, sizeof(def_name), "%s.response.xml", def);
+        snprintf(prompt, sizeof(prompt), tr("menu_save_response_prompt"), def_name);
+        char *sr = ask_line(prompt);
+        o->save_response = sr && *sr ? sr : strdup(def_name);
+        if (sr && !*sr) free(sr);
     }
     if (o->mode == 1 || o->mode == 4) {
         const char *def = o->game_id ? game_find(o->game_id)->default_dir : "downloaded_assets";
@@ -538,7 +549,13 @@ static int fetch_manifest_info(App *app, const GameProfile *g,
 }
 
 static void save_response_if_requested(App *app, const KBinDoc *doc) {
-    if (app->opt.save_response) save_response(app->opt.save_response, doc);
+    const char *path = app->opt.save_response;
+    char auto_path[512];
+    if ((!path || !*path) && (app->opt.mode == 1 || app->opt.mode == 2 || app->opt.mode == 5) && app->game) {
+        snprintf(auto_path, sizeof(auto_path), "%s.response.xml", app->game->id);
+        path = auto_path;
+    }
+    if (path && *path) save_response(path, doc);
 }
 
 static int write_manifest_blob(const uint8_t *data, size_t len,
@@ -627,7 +644,7 @@ int main(int argc, char **argv) {
     } else if (app.opt.manifest_url) {
         manifest_url = strdup(app.opt.manifest_url);
         manifest_hash = app.opt.manifest_hash ? strdup(app.opt.manifest_hash) : NULL;
-    } else if (app.opt.mode == 2 || app.opt.mode == 3 || app.opt.mode == 1) {
+    } else if (app.opt.mode == 2 || app.opt.mode == 3 || app.opt.mode == 1 || app.opt.mode == 5) {
         if (fetch_manifest_info(&app, g, &manifest_url, &manifest_hash,
                                 &api_blob, &api_blob_len,
                                 err, sizeof(err)) != 0) {
@@ -638,7 +655,7 @@ int main(int argc, char **argv) {
             http_cleanup();
             return 1;
         }
-        if (app.opt.mode == 2) {
+        if (app.opt.mode == 2 || app.opt.mode == 5) {
             free(api_blob);
             free(manifest_url);
             free(manifest_hash);

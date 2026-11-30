@@ -73,8 +73,11 @@ static void log_line(Shared *s, const char *fmt, ...) {
 
 static int file_is_valid(const Asset *a, const char *path, int verify) {
     struct stat st;
-    if (stat(path, &st) != 0 || st.st_size <= 0) return 0;
-    if (a->size > 0 && st.st_size != a->size) return 0;
+    if (stat(path, &st) != 0) return 0;
+    /* Konaste manifests include legitimate zero-byte placeholder files
+     * (SHA-256 e3b0c442...).  Only reject a size mismatch when the manifest
+     * actually declares one; size == -1 means unknown. */
+    if (a->size >= 0 && st.st_size != (off_t)a->size) return 0;
     if (!verify || !a->sum || strlen(a->sum) != 64) return 1;
     char hex[65];
     if (sha256_file(path, hex) != 0) return 0;
