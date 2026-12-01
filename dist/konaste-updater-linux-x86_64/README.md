@@ -155,6 +155,24 @@ adjuntan a un Release.
 ./konaste-updater --game sdvx --output ~/Games/SDVX --jobs 12
 ```
 
+### Progreso de descarga
+
+Mientras se descargan archivos, el actualizador muestra una línea en vivo:
+
+```text
+[########------------]  40%  2.4 MiB/s  0:12/0:30  (4/10)
+```
+
+- `40%`: progreso total.
+- `2.4 MiB/s`: velocidad de descarga actual.
+- `0:12/0:30`: tiempo transcurrido / tiempo total estimado.
+- `(4/10)`: archivos procesados / archivos totales.
+
+En una terminal interactiva la línea se actualiza en el sitio. En un log no
+interactivo se imprime cada 5 segundos. Al terminar la sincronización, el
+resumen muestra además el tiempo total transcurrido y la velocidad media de
+descarga.
+
 ### Solo obtener la respuesta XML de la API
 
 ```sh
