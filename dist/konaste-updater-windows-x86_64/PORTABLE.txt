@@ -1,0 +1,16 @@
+Paquete portable para Windows x86_64.
+
+ Ejecuta:
+   run.cmd start sdvx "C:\Games\SDVX" 12 ja
+   run.cmd lang en
+
+ O con PowerShell:
+   .\run.ps1 start sdvx "C:\Games\SDVX" 12 ja
+   .\run.ps1 lang en
+
+ El idioma también se elige dentro del binario: ejecuta konaste-updater.exe
+ sin argumentos y selecciona español, inglés o japonés.
+
+ No necesita instalar MSYS2: los DLL están junto al EXE. Se incluye
+ ca-bundle.crt para HTTPS. Los envoltorios añaden la carpeta lib al PATH
+ si existe.
