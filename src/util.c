@@ -127,6 +127,11 @@ int make_parent_dirs(const char *path) {
     if (tmp[0] == '\0') return 0;
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/' || *p == '\\') {
+#ifdef _WIN32
+            /* Do not try to create the drive root itself ("C:"); start with
+             * the first real component after the drive prefix. */
+            if (p == tmp + 2 && tmp[1] == ':') continue;
+#endif
             char save = *p;
             *p = '\0';
             if (MKDIR(tmp) != 0) {

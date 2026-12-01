@@ -20,6 +20,9 @@ cp "$ROOT/run.sh" "$DIST/"
 cp "$ROOT/run.cmd" "$DIST/"
 cp "$ROOT/run.ps1" "$DIST/"
 cp "$ROOT/README.md" "$DIST/"
+if [ -f "$ROOT/README.en.md" ]; then
+    cp "$ROOT/README.en.md" "$DIST/"
+fi
 chmod +x "$DIST/run.sh"
 strip "$DIST/konaste-updater" 2>/dev/null || true
 
@@ -47,7 +50,7 @@ ldd "$BIN" | awk '
     }
 ' | sort -u | while IFS= read -r lib; do
     case "$lib" in
-        *linux-vdso.so*|*/libc.so.*|*/ld-linux*) continue ;;
+        *linux-vdso.so*|*/libc.so.*|*/ld-linux*|*/libm.so.*|*/libdl.so.*|*/libpthread.so.*|*/librt.so.*|*/libutil.so.*|*/libresolv.so.*|*/libanl.so.*|*/libnss_*) continue ;;
     esac
     [ -f "$lib" ] || continue
     cp -L "$lib" "$DIST/lib/"

@@ -36,6 +36,9 @@ cp "$TARGET" "$DIST/"
 cp "$ROOT/run.cmd" "$DIST/"
 cp "$ROOT/run.ps1" "$DIST/"
 cp "$ROOT/README.md" "$DIST/"
+if [ -f "$ROOT/README.en.md" ]; then
+    cp "$ROOT/README.en.md" "$DIST/"
+fi
 "$STRIP" "$DIST/$TARGET" 2>/dev/null || true
 
 # curl/OpenSSL on Windows can use a bundled CA file instead of the system store.

@@ -114,6 +114,8 @@ static const Entry entries[] = {
     {"sync_summary_skipped", " Ya actualizados        : %zu\n", " Already up to date     : %zu\n", " 更新済み              : %zu\n"},
     {"sync_summary_failed", " Fallidos               : %zu\n", " Failed                 : %zu\n", " 失敗                  : %zu\n"},
     {"sync_summary_bytes", " Transferencia estimada : %.2f MiB\n", " Estimated transfer     : %.2f MiB\n", " 推定転送量            : %.2f MiB\n"},
+    {"sync_summary_time", " Tiempo total           : %s\n", " Total time             : %s\n", " 合計時間              : %s\n"},
+    {"sync_summary_avg_speed", " Velocidad media        : %s\n", " Average speed          : %s\n", " 平均速度              : %s\n"},
     {"http_oom", "out of memory", "out of memory", "メモリが不足しています"},
     {"http_curl_init", "curl_easy_init failed", "curl_easy_init failed", "curl_easy_initに失敗しました"},
     {"http_path_too_long", "path too long", "path too long", "パスが長すぎます"},

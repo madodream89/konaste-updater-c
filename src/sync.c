@@ -9,6 +9,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+typedef struct {
+    long long now;
+    long long total;
+} ProgressSlot;
 
 typedef struct {
     const SyncOptions *opts;
@@ -19,10 +29,29 @@ typedef struct {
     size_t skipped;
     size_t failed;
     long long bytes;
+    long long net_bytes;
+    long long total_bytes;
+    ProgressSlot *slots;
+    int jobs;
+    int worker_count;
+    int dynamic_progress;
+    int progress_stop;
+    int progress_visible;
+    size_t progress_len;
+    double progress_start;
+    double progress_last_time;
+    double progress_last_print;
+    long long progress_last_bytes;
+    double progress_speed;
     int pause_logged;
     int paused;
     int stopped;
 } Shared;
+
+typedef struct {
+    Shared *s;
+    int id;
+} ProgressCtx;
 
 static int control_exists(const char *path) {
     struct stat st;
@@ -58,6 +87,73 @@ static void sleep_ms(long ms) {
     nanosleep(&ts, NULL);
 }
 
+static double now_seconds(void) {
+    return (double)time(NULL);
+}
+
+static void format_duration(double sec, char *out, size_t n) {
+    if (sec < 0) {
+        snprintf(out, n, "--:--");
+        return;
+    }
+    long total = (long)(sec + 0.5);
+    long h = total / 3600;
+    long m = (total % 3600) / 60;
+    long s = total % 60;
+    if (h > 0)
+        snprintf(out, n, "%ld:%02ld:%02ld", h, m, s);
+    else
+        snprintf(out, n, "%ld:%02ld", m, s);
+}
+
+static void format_speed(double bps, char *out, size_t n) {
+    if (bps < 1024.0)
+        snprintf(out, n, "%.0f B/s", bps);
+    else if (bps < 1048576.0)
+        snprintf(out, n, "%.1f KiB/s", bps / 1024.0);
+    else
+        snprintf(out, n, "%.1f MiB/s", bps / 1048576.0);
+}
+
+static int stdout_is_tty(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout));
+#else
+    return isatty(fileno(stdout));
+#endif
+}
+
+static void clear_progress_locked(Shared *s) {
+    if (!s->progress_visible) return;
+    if (s->dynamic_progress) {
+        printf("\r");
+        for (size_t i = 0; i < s->progress_len; i++) putchar(' ');
+        printf("\r");
+        fflush(stdout);
+    }
+    s->progress_visible = 0;
+    s->progress_len = 0;
+}
+
+static long long progress_done_locked(Shared *s) {
+    long long done = s->bytes;
+    for (int i = 0; i < s->jobs; i++)
+        done += s->slots[i].now;
+    return done;
+}
+
+static int progress_percent_locked(Shared *s, long long done) {
+    if (s->total_bytes > 0) {
+        long long p = done * 100 / s->total_bytes;
+        if (p < 0) p = 0;
+        if (p > 100) p = 100;
+        return (int)p;
+    }
+    if (s->opts->manifest->count > 0)
+        return (int)(s->seen * 100 / s->opts->manifest->count);
+    return 0;
+}
+
 static void log_line(Shared *s, const char *fmt, ...) {
     if (s->opts->quiet) return;
     char buf[1024];
@@ -66,9 +162,89 @@ static void log_line(Shared *s, const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     pthread_mutex_lock(&s->lock);
+    clear_progress_locked(s);
     printf("%s\n", buf);
     fflush(stdout);
     pthread_mutex_unlock(&s->lock);
+}
+
+static void sync_progress(void *user, curl_off_t now, curl_off_t total) {
+    ProgressCtx *pc = user;
+    Shared *s = pc->s;
+    pthread_mutex_lock(&s->lock);
+    s->slots[pc->id].now = (long long)now;
+    s->slots[pc->id].total = (long long)total;
+    pthread_mutex_unlock(&s->lock);
+}
+
+static void *progress_monitor(void *arg) {
+    Shared *s = arg;
+    for (;;) {
+        pthread_mutex_lock(&s->lock);
+        if (s->progress_stop) {
+            clear_progress_locked(s);
+            pthread_mutex_unlock(&s->lock);
+            break;
+        }
+        double now = now_seconds();
+        long long done = progress_done_locked(s);
+        long long net_done = s->net_bytes;
+        for (int i = 0; i < s->jobs; i++)
+            net_done += s->slots[i].now;
+        double elapsed = now - s->progress_start;
+        if (elapsed < 0) elapsed = 0;
+        double dt = now - s->progress_last_time;
+        if (dt >= 0.5) {
+            double inst = (double)(net_done - s->progress_last_bytes) / dt;
+            if (inst < 0) inst = 0;
+            if (s->progress_speed > 0)
+                s->progress_speed = 0.7 * s->progress_speed + 0.3 * inst;
+            else
+                s->progress_speed = inst;
+            s->progress_last_bytes = net_done;
+            s->progress_last_time = now;
+        }
+        int pct = progress_percent_locked(s, done);
+        double eta = 0;
+        if (s->total_bytes > done && s->progress_speed > 1.0)
+            eta = (double)(s->total_bytes - done) / s->progress_speed;
+        char bar[21];
+        int fill = pct * 20 / 100;
+        for (int i = 0; i < 20; i++) bar[i] = i < fill ? '#' : '-';
+        bar[20] = 0;
+        char sp[32], el[32], tot[32];
+        format_speed(s->progress_speed, sp, sizeof(sp));
+        format_duration(elapsed, el, sizeof(el));
+        if (s->progress_speed > 1.0)
+            format_duration(elapsed + eta, tot, sizeof(tot));
+        else
+            snprintf(tot, sizeof(tot), "--:--");
+        char line[256];
+        int n = snprintf(line, sizeof(line),
+                         "[%s] %3d%%  %s  %s/%s  (%zu/%zu)",
+                         bar, pct, sp, el, tot, s->seen,
+                         s->opts->manifest->count);
+        if (n < 0) n = 0;
+        if (n > (int)sizeof(line) - 1) n = (int)sizeof(line) - 1;
+        int should_print = s->dynamic_progress ||
+                           (now - s->progress_last_print >= 5.0);
+        if (should_print) {
+            if (s->dynamic_progress) {
+                printf("\r%s", line);
+                for (size_t i = (size_t)n; i < s->progress_len; i++) putchar(' ');
+                fflush(stdout);
+                s->progress_visible = 1;
+                s->progress_len = (size_t)n;
+            } else {
+                printf("%s\n", line);
+                fflush(stdout);
+            }
+            s->progress_last_print = now;
+        }
+        pthread_mutex_unlock(&s->lock);
+        sleep_ms(250);
+    }
+    return NULL;
 }
 
 static int file_is_valid(const Asset *a, const char *path, int verify) {
@@ -87,6 +263,11 @@ static int file_is_valid(const Asset *a, const char *path, int verify) {
 static void *worker(void *arg) {
     Shared *s = arg;
     const SyncOptions *o = s->opts;
+    int wid;
+    pthread_mutex_lock(&s->lock);
+    wid = s->worker_count++;
+    pthread_mutex_unlock(&s->lock);
+    ProgressCtx pctx = {s, wid};
 
     for (;;) {
         if (control_exists(o->stop_file)) {
@@ -174,7 +355,11 @@ static void *worker(void *arg) {
         int ok = 0;
         char err[512] = "";
         for (int attempt = 1; attempt <= 3 && !ok; attempt++) {
-            if (http_get_file(o->http, a->url, dest, NULL, NULL,
+            pthread_mutex_lock(&s->lock);
+            s->slots[wid].now = 0;
+            s->slots[wid].total = a->size > 0 ? a->size : 0;
+            pthread_mutex_unlock(&s->lock);
+            if (http_get_file(o->http, a->url, dest, sync_progress, &pctx,
                               err, sizeof(err)) != 0)
                 continue;
             if (!file_is_valid(a, dest, o->verify)) {
@@ -185,9 +370,12 @@ static void *worker(void *arg) {
             ok = 1;
         }
         pthread_mutex_lock(&s->lock);
+        s->slots[wid].now = 0;
+        s->slots[wid].total = 0;
         if (ok) {
             s->downloaded++;
             s->bytes += a->size > 0 ? a->size : 0;
+            s->net_bytes += a->size > 0 ? a->size : 0;
         } else {
             s->failed++;
         }
@@ -209,17 +397,48 @@ int sync_run(const SyncOptions *opts, SyncResult *result) {
     memset(&s, 0, sizeof(s));
     s.opts = opts;
     pthread_mutex_init(&s.lock, NULL);
-    write_state(&s);
     int jobs = opts->jobs > 0 ? opts->jobs : 8;
     if (jobs > 64) jobs = 64;
+    s.jobs = jobs;
+    s.slots = calloc((size_t)jobs, sizeof(*s.slots));
+    if (!s.slots) { pthread_mutex_destroy(&s.lock); return -1; }
+    for (size_t i = 0; i < opts->manifest->count; i++) {
+        if (opts->manifest->items[i].size > 0)
+            s.total_bytes += opts->manifest->items[i].size;
+    }
+    s.progress_start = now_seconds();
+    s.progress_last_time = s.progress_start;
+    s.progress_last_print = s.progress_start;
+    s.progress_last_bytes = 0;
+    s.dynamic_progress = !opts->quiet && !opts->dry_run && stdout_is_tty();
+    write_state(&s);
     pthread_t *threads = calloc((size_t)jobs, sizeof(*threads));
-    if (!threads) { pthread_mutex_destroy(&s.lock); return -1; }
+    if (!threads) {
+        free(s.slots);
+        pthread_mutex_destroy(&s.lock);
+        return -1;
+    }
+    pthread_t monitor;
+    int have_monitor = 0;
+    if (!opts->quiet && !opts->dry_run) {
+        if (pthread_create(&monitor, NULL, progress_monitor, &s) == 0)
+            have_monitor = 1;
+    }
     for (int i = 0; i < jobs; i++)
         pthread_create(&threads[i], NULL, worker, &s);
     for (int i = 0; i < jobs; i++)
         pthread_join(threads[i], NULL);
+    double elapsed = now_seconds() - s.progress_start;
+    if (elapsed < 0) elapsed = 0;
     free(threads);
+    if (have_monitor) {
+        pthread_mutex_lock(&s.lock);
+        s.progress_stop = 1;
+        pthread_mutex_unlock(&s.lock);
+        pthread_join(monitor, NULL);
+    }
     pthread_mutex_destroy(&s.lock);
+    free(s.slots);
 
     if (result) {
         result->total = opts->manifest->count;
@@ -229,6 +448,8 @@ int sync_run(const SyncOptions *opts, SyncResult *result) {
         result->bytes = s.bytes;
     }
     if (!opts->quiet) {
+        char dur[32];
+        format_duration(elapsed, dur, sizeof(dur));
         printf("\n=============================================\n");
         printf("%s", tr("sync_summary_title"));
         printf("=============================================\n");
@@ -236,8 +457,14 @@ int sync_run(const SyncOptions *opts, SyncResult *result) {
         printf(tr("sync_summary_downloaded"), s.downloaded);
         printf(tr("sync_summary_skipped"), s.skipped);
         printf(tr("sync_summary_failed"), s.failed);
-        if (s.bytes > 0)
-            printf(tr("sync_summary_bytes"), (double)s.bytes / 1048576.0);
+        if (s.net_bytes > 0)
+            printf(tr("sync_summary_bytes"), (double)s.net_bytes / 1048576.0);
+        printf(tr("sync_summary_time"), dur);
+        if (elapsed > 0 && s.net_bytes > 0) {
+            char sp[32];
+            format_speed((double)s.net_bytes / elapsed, sp, sizeof(sp));
+            printf(tr("sync_summary_avg_speed"), sp);
+        }
     }
     return s.failed == 0 ? 0 : 1;
 }
