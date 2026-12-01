@@ -161,7 +161,12 @@ adjuntan a un Release.
 ./konaste-updater --game ddr --mode 2 --save-response ddr_response.xml
 ```
 
-La respuesta se decodifica de KBinXML/LZ77 a XML legible.
+La respuesta se decodifica de KBinXML/LZ77 a XML legible. También puedes usar
+`--mode 5` para hacer lo mismo de forma explícita.
+
+En modos `1`, `2` y `5`, si no indicas `--save-response`, el updater guarda
+automáticamente la respuesta en `<juego>.response.xml` (por ejemplo,
+`sdvx.response.xml`). Si indicas `--save-response`, se usa esa ruta.
 
 ### API + descarga del manifiesto, sin archivos del juego
 
@@ -226,7 +231,7 @@ los valores por defecto.
 --no-verify             no comprobar SHA-256 de archivos existentes
 --dry-run               listar acciones sin descargar
 --quiet                 menos salida
---mode N                1=completo, 2=solo API, 3=API+manifiesto, 4=solo sync
+--mode N                1=completo, 2=solo API, 3=API+manifiesto, 4=solo sync, 5=guardar XML
 --list-games            listar juegos soportados
 -h, --help              esta ayuda
 ```
