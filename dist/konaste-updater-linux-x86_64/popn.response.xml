@@ -1,9 +1,0 @@
-<?xml version='1.0' encoding='UTF-8'?>
-<eacnet>
-  <status __type="s32">0</status>
-  <error_code __type="s32">0</error_code>
-  <response>
-    <hash __type="str">a7b19031aa9de3c960da96f17909fd72c28d36f6ac3dc129a4ac00eb5338eeb4</hash>
-    <url __type="str">https://d1twxdn5j8sbm3.cloudfront.net/ResourceInfo/U39JAA2026102800_resource_info_pro.xml</url>
-  </response>
-</eacnet>
