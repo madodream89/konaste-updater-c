@@ -54,19 +54,83 @@ for candidate in \
     fi
 done
 
-# Explicit DLL list for cross builds (Linux host). MSYS2 builds use ldd below.
+copy_dll_closure() {
+    python3 - "$DIST" "$TARGET" ${WINDOWS_DLLS:-} <<'PY'
+import os, re, subprocess, sys, shutil
+dist = sys.argv[1]
+targets = [sys.argv[2]] + sys.argv[3:]
+search_dirs = []
+seen_names = set()
+queue = []
+
+def add_path(p):
+    if not p:
+        return
+    p = os.path.abspath(p)
+    if os.path.isfile(p):
+        d = os.path.dirname(p)
+        if d not in search_dirs:
+            search_dirs.append(d)
+        base = os.path.basename(p)
+        key = base.lower()
+        if key not in seen_names:
+            seen_names.add(key)
+            dst = os.path.join(dist, base)
+            if os.path.abspath(p) != os.path.abspath(dst):
+                shutil.copy2(p, dst)
+            queue.append(dst)
+
+for p in targets:
+    add_path(p)
+
+system = {
+    'advapi32.dll','bcrypt.dll','comdlg32.dll','crypt32.dll','cryptbase.dll',
+    'dbghelp.dll','gdi32.dll','imm32.dll','iphlpapi.dll','kernel32.dll',
+    'msvcrt.dll','ntdll.dll','ole32.dll','psapi.dll','rpcrt4.dll',
+    'sechost.dll','secur32.dll','setupapi.dll','shell32.dll','shlwapi.dll',
+    'user32.dll','userenv.dll','version.dll','winmm.dll','wldap32.dll','ws2_32.dll'
+}
+
+def imports(path):
+    try:
+        out = subprocess.check_output(['x86_64-w64-mingw32-objdump', '-p', path], text=True, errors='replace')
+    except Exception:
+        try:
+            out = subprocess.check_output(['objdump', '-p', path], text=True, errors='replace')
+        except Exception:
+            return []
+    return re.findall(r'DLL Name:\s*(\S+)', out)
+
+i = 0
+while i < len(queue):
+    cur = queue[i]; i += 1
+    for dep in imports(cur):
+        dl = dep.lower()
+        if dl.startswith('api-ms-') or dl in system:
+            continue
+        if os.path.isfile(os.path.join(dist, dep)):
+            add_path(os.path.join(dist, dep))
+            continue
+        found = None
+        for d in search_dirs:
+            cand = os.path.join(d, dep)
+            if os.path.isfile(cand):
+                found = cand
+                break
+        if found:
+            add_path(found)
+        else:
+            print(f'AVISO: dependencia DLL no encontrada: {dep} (requerida por {os.path.basename(cur)})', file=sys.stderr)
+PY
+}
+
+# Explicit DLL list for cross builds (Linux host). Also resolves transitive deps.
 if [ -n "${WINDOWS_DLLS:-}" ]; then
-    for dll in $WINDOWS_DLLS; do
-        if [ -f "$dll" ]; then
-            cp -L "$dll" "$DIST/"
-        else
-            echo "AVISO: DLL no encontrada: $dll" >&2
-        fi
-    done
+    copy_dll_closure
 fi
 
-# Copy every non-system DLL next to the EXE so it runs without MSYS2 installed.
-if command -v ldd >/dev/null 2>&1; then
+# MSYS2/native builds: copy every non-system DLL next to the EXE.
+if [ -z "${WINDOWS_DLLS:-}" ] && command -v ldd >/dev/null 2>&1; then
     { ldd "$TARGET" 2>/dev/null || true; } | awk '
         {
             for (i = 1; i <= NF; i++) {
