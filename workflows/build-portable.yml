@@ -47,7 +47,7 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-curl
             mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-winpthreads-static
+            mingw-w64-x86_64-libwinpthread
             zip
 
       - name: Build Windows portable bundle
