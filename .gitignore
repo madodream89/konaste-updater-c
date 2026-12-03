@@ -1,0 +1,7 @@
+build/
+dist/
+konaste-updater
+konaste-updater.exe
+.konaste-session/
+*.o
+*.part
