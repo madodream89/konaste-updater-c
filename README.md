@@ -439,3 +439,32 @@ run.cmd             Windows CMD wrapper
 run.ps1             PowerShell wrapper
 Makefile            build and `make portable`
 CMakeLists.txt      CMake build
+```
+
+`.gitignore` excludes `build/`, `dist/`, `.konaste-session/`, and generated
+binaries. Packages are distributed as artifacts or Release files, not as
+versioned code.
+
+## Publishing to GitHub
+
+If you upload the content manually from the web, include the code and scripts,
+but not `build/`, `dist/`, or `.konaste-session/`.
+
+If you do it from the command line:
+
+```sh
+cd konaste-updater-c
+git config user.name "YOUR_NAME"
+git config user.email "YOUR_EMAIL"
+git commit -m "Initial import: portable Konaste updater with i18n and wrappers"
+git branch -M main
+git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
+git push -u origin main
+```
+
+Then create a tag to generate the Release with both packages:
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
