@@ -24,6 +24,9 @@ The workflow follows the same approach as the official updater:
 - Correct signing for `konasteapp` and dedicated support for IIDX INFINITAS.
 - Configurable parallel downloads with retries and timeouts.
 - SHA-256 verification and skipping of files that are already up to date.
+- Atomic downloads through temporary `*.part` files.
+- Live download progress: bar, percentage, speed, elapsed/estimated time, and files processed.
+- Five operation modes, including `5=save API XML`, with automatic `<game>.response.xml` saving in modes `1`, `2`, and `5`.
 - Interface available in **Spanish**, **English**, and **Japanese**.
 - Language selector inside the binary itself and in all three wrappers.
 - Pause, resume, and clean shutdown through control files.
@@ -35,28 +38,63 @@ Packages are built automatically with GitHub Actions:
 
 | OS | File | Contents |
 | --- | --- | --- |
-| Linux x86_64 | `konaste-updater-linux-x86_64.tar.gz` | Binary, libraries, CA bundle, `run.sh`, `run.cmd`, `run.ps1` |
-| Windows x86_64 | `konaste-updater-windows-x86_64.zip` | `konaste-updater.exe`, DLLs, CA bundle, `run.cmd`, `run.ps1` |
+| Linux x86_64 | `konaste-updater-linux-<version>-x86_64.tar.gz` | Binary, bundled libraries, CA bundle, `run.sh`, `run.cmd`, `run.ps1` |
+| Windows x86_64 | `konaste-updater-windows-<version>-x86_64.zip` | `konaste-updater.exe`, DLLs, CA bundle, `run.cmd`, `run.ps1` |
 
 Download them from **Releases**. If there is no Release yet, go to
 **Actions → Build portable packages → latest successful run → Artifacts**.
 
 When a `v*` tag is created, the workflow automatically attaches both files to the Release.
 
+## Fixes and Compatibility
+
+### Linux
+
+- Release builds run in CI on **Ubuntu 22.04**, so packages produced by the
+  workflow require **glibc 2.35 or newer**.
+- This pin is intentional: building on newer runners produced a bundled
+  `libcurl` that required `GLIBC_2.43`, which failed on systems with an older
+  glibc (for example, glibc 2.41).
+- Packages assembled locally with `make portable` inherit the glibc baseline of
+  the build machine. The current bundles built on a rolling-release system
+  require glibc 2.38 or newer.
+- System/glibc libraries (`libc`, `libm`, `libresolv`, `libpthread`,
+  `ld-linux`, `libnss_*`, etc.) are **excluded** from the bundle to avoid
+  conflicts with the host system.
+- The binary uses `RPATH=$ORIGIN/lib`, so the bundled libraries are loaded
+  without setting `LD_LIBRARY_PATH`.
+- To support older systems, build on the oldest distribution you need to
+  support.
+
+### Windows
+
+- The package is self-contained: `konaste-updater.exe` plus the full DLL
+  dependency closure (libcurl, OpenSSL, and their transitive dependencies).
+- No MSYS2, libcurl, or OpenSSL installation is required on the target machine.
+- Output directory creation works with drive-letter paths (`C:\...`, `Z:/...`).
+- `ca-bundle.crt` is included and used by the wrappers for HTTPS requests.
+
+### Packaging
+
+- The packaging scripts include only the binary, required libraries/DLLs,
+  documentation, wrappers, and CA bundle.
+- Packages produced by the scripts contain a single top-level folder; extract
+  it and run the wrappers or the binary from there.
+
 ## Quick Start
 
 ### Linux
 
 ```sh
-tar -xzf konaste-updater-linux-x86_64.tar.gz
-cd konaste-updater-linux-x86_64
+tar -xzf konaste-updater-linux-*.tar.gz
+cd konaste-updater-linux-*-x86_64
 ./run.sh start sdvx ~/Games/SDVX 12 ja
 ./run.sh status
 ```
 
 ### Windows
 
-Extract `konaste-updater-windows-x86_64.zip` and use CMD or PowerShell:
+Extract `konaste-updater-windows-<version>-x86_64.zip` and use CMD or PowerShell:
 
 ```bat
 run.cmd start sdvx "C:\Games\SDVX" 12 ja
@@ -113,8 +151,11 @@ dist/konaste-updater-linux-x86_64.tar.gz
 The binary uses `RPATH=$ORIGIN/lib`, copies non-glibc shared libraries into
 `lib/`, and includes `ca-bundle.crt`. System/glibc libraries are intentionally
 excluded from the bundle so the package works across different Linux
-distributions. It only requires a glibc compatible with the architecture where
-it was compiled.
+distributions.
+
+The minimum glibc version is determined by the machine where the package is
+built. For release builds, CI uses **Ubuntu 22.04** to keep the requirement at
+glibc 2.35 or newer.
 
 ### Portable Windows Package
 
@@ -143,8 +184,9 @@ OpenSSL installed.
 - when a `v*` tag is created;
 - manually via `workflow_dispatch`.
 
-Artifacts are available in **Actions**. For `v*` tags they are also attached to
-a Release.
+The Linux job runs on `ubuntu-22.04` (not `ubuntu-latest`) to keep the bundled
+libraries compatible with older glibc versions. Artifacts are available in
+**Actions**. For `v*` tags they are also attached to a Release.
 
 ## CLI Usage
 
@@ -328,6 +370,50 @@ You can also control the binary directly:
   --pause-file pause.flag --stop-file stop.flag --state-file state.txt
 ```
 
+## Troubleshooting
+
+### `version 'GLIBC_2.43' not found`
+
+This happened with older Linux packages whose bundled `libcurl.so.4` was built
+on a newer distribution. Use a package built by CI (Ubuntu 22.04) or rebuild the
+portable package on an older distribution:
+
+```sh
+ldd --version            # check your glibc version
+objdump -T konaste-updater | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+objdump -T lib/libcurl.so.4 | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+```
+
+CI-built packages require **glibc 2.35 or newer**. Locally built bundles may
+require a newer glibc depending on the build host.
+
+### Missing DLLs on Windows
+
+Use the complete ZIP from Releases instead of copying only the `.exe`. All
+required DLLs must stay next to `konaste-updater.exe`.
+
+### HTTPS / certificate errors
+
+The wrappers (`run.cmd`, `run.ps1`, `run.sh`) configure the bundled
+`ca-bundle.crt`. If you run the binary directly, point it to the bundle:
+
+```sh
+KONASTE_CA_BUNDLE=/path/to/ca-bundle.crt ./konaste-updater --game sdvx --mode 5
+```
+
+On Windows (CMD):
+
+```bat
+set KONASTE_CA_BUNDLE=C:\path\to\ca-bundle.crt
+konaste-updater.exe --game sdvx --mode 5
+```
+
+### Wine
+
+Use a 64-bit Wine prefix and avoid creating it under `/tmp`, because of
+directory ownership issues. Set `KONASTE_CA_BUNDLE` when running the `.exe`
+directly, since the wrappers are not involved.
+
 ## Technical Notes
 
 - The six `konasteapp` games share the salt
@@ -379,6 +465,6 @@ git push -u origin main
 Then create a tag to generate the Release with both packages:
 
 ```sh
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
