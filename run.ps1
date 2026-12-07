@@ -11,7 +11,7 @@ Wrapper with pause/resume/stop and language selection for konaste-updater.
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'pause', 'resume', 'stop', 'status', 'lang', 'help')]
+    [ValidateSet('start', 'pause', 'resume', 'stop', 'status', 'lang', 'export-ca', 'fix-ca', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -128,11 +128,64 @@ function Resolve-Lang {
     return 'es'
 }
 
+function Resolve-CaSource {
+    $candidates = @(
+        $CrtPath,
+        $env:KONASTE_CA_BUNDLE,
+        (Join-Path $env:SystemRoot 'System32\curl-ca-bundle.crt'),
+        (Join-Path $env:ProgramFiles 'Git\mingw64\ssl\certs\ca-bundle.crt'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Git\mingw64\ssl\certs\ca-bundle.crt')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) { return $c }
+    }
+    return $null
+}
+
+function Export-CaBundle([string]$Dest) {
+    if (-not $Dest) { $Dest = (Join-Path (Get-Location) 'ca-bundle.crt') }
+    $source = Resolve-CaSource
+    if (-not $source) {
+        Write-Error 'No se encontró un CA bundle para exportar.'
+        return $false
+    }
+    $destDir = Split-Path -Parent $Dest
+    if ($destDir -and -not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+    Copy-Item -Force -Path $source -Destination $Dest
+    Write-Host 'CA bundle exportado:'
+    Write-Host "  Origen:  $source"
+    Write-Host "  Destino: $Dest"
+    Write-Host ''
+    Write-Host 'Puedes usarlo así:'
+    Write-Host "  `$env:KONASTE_CA_BUNDLE='$Dest'; .\konaste-updater.exe --game sdvx --output C:\Games\SDVX"
+    return $true
+}
+
+function Repair-CaBundle {
+    $source = Resolve-CaSource
+    if (-not $source) {
+        Write-Error 'No se encontró un CA bundle. Coloca ca-bundle.crt junto al updater.'
+        return $false
+    }
+    if (-not (Test-Path $CrtPath)) {
+        Copy-Item -Force -Path $source -Destination $CrtPath
+        Write-Host "ca-bundle.crt restaurado en: $CrtPath"
+    } else {
+        Write-Host "ca-bundle.crt ya existe: $CrtPath"
+    }
+    $env:KONASTE_CA_BUNDLE = $CrtPath
+    Write-Host "KONASTE_CA_BUNDLE=$CrtPath"
+    Write-Host 'Listo. Usa run.ps1 o ejecuta el binario con KONASTE_CA_BUNDLE configurado.'
+    return $true
+}
+
 function Show-Usage {
     Write-Host @"
 Uso:
   .\run.ps1 start <game> <output> [jobs] [es|en|ja] [extra args...]
   .\run.ps1 lang [es|en|ja]
+  .\run.ps1 export-ca [ruta-destino]
+  .\run.ps1 fix-ca
   .\run.ps1 pause
   .\run.ps1 resume
   .\run.ps1 stop
@@ -141,11 +194,14 @@ Uso:
 Ejemplo:
   .\run.ps1 start sdvx "C:\Games\SDVX" 12 ja
   .\run.ps1 lang en
+  .\run.ps1 export-ca .\ca-bundle.crt
+  .\run.ps1 fix-ca
 
 Variables opcionales:
-  KONASTE_UPDATER  ruta al binario (por defecto $Bin)
-  KONASTE_SESSION  carpeta de estado (por defecto $Session)
-  KONASTE_LANG     idioma inicial si no se guardó uno con 'lang'
+  KONASTE_UPDATER    ruta al binario (por defecto $Bin)
+  KONASTE_SESSION    carpeta de estado (por defecto $Session)
+  KONASTE_LANG       idioma inicial si no se guardó uno con 'lang'
+  KONASTE_CA_BUNDLE  ruta al bundle CA (auto-detectado si no se define)
 "@
 }
 
@@ -235,6 +291,14 @@ switch ($Command) {
             $requested = Read-LangInteractively
         }
         if (-not (Set-SavedLang $requested)) { exit 2 }
+    }
+    'export-ca' {
+        $dest = $null
+        if ($PSBoundParameters.ContainsKey('Game')) { $dest = $Game }
+        if (-not (Export-CaBundle $dest)) { exit 1 }
+    }
+    'fix-ca' {
+        if (-not (Repair-CaBundle)) { exit 1 }
     }
     'pause' {
         if (Test-IsRunning) {

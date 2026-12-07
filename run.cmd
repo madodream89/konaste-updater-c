@@ -3,7 +3,15 @@ setlocal EnableDelayedExpansion
 
 rem Wrapper with pause/resume/stop and language selection for konaste-updater (CMD).
 set "SCRIPT_DIR=%~dp0"
-if "%KONASTE_CA_BUNDLE%"=="" if exist "%SCRIPT_DIR%ca-bundle.crt" set "KONASTE_CA_BUNDLE=%SCRIPT_DIR%ca-bundle.crt"
+if "%KONASTE_CA_BUNDLE%"=="" (
+    if exist "%SCRIPT_DIR%ca-bundle.crt" (
+        set "KONASTE_CA_BUNDLE=%SCRIPT_DIR%ca-bundle.crt"
+    ) else (
+        for %%C in ("%SystemRoot%\System32\curl-ca-bundle.crt" "%ProgramFiles%\Git\mingw64\ssl\certs\ca-bundle.crt" "%ProgramFiles(x86)%\Git\mingw64\ssl\certs\ca-bundle.crt") do (
+            if "%KONASTE_CA_BUNDLE%"=="" if exist %%~C set "KONASTE_CA_BUNDLE=%%~C"
+        )
+    )
+)
 if exist "%SCRIPT_DIR%lib" set "PATH=%SCRIPT_DIR%lib;%PATH%"
 if "%KONASTE_SESSION%"=="" (
     set "SESSION=%SCRIPT_DIR%.konaste-session"
@@ -27,6 +35,8 @@ set "CMD=%~1"
 if "%CMD%"=="" goto usage
 if /i "%CMD%"=="start" goto start
 if /i "%CMD%"=="lang" goto lang
+if /i "%CMD%"=="export-ca" goto export_ca
+if /i "%CMD%"=="fix-ca" goto fix_ca
 if /i "%CMD%"=="pause" goto pause
 if /i "%CMD%"=="resume" goto resume
 if /i "%CMD%"=="stop" goto stop
@@ -215,10 +225,58 @@ exit /b 1
 :norm_ok
 exit /b 0
 
+:export_ca
+set "DEST=%~2"
+if "%DEST%"=="" set "DEST=%CD%\ca-bundle.crt"
+set "SOURCE="
+if exist "%SCRIPT_DIR%ca-bundle.crt" set "SOURCE=%SCRIPT_DIR%ca-bundle.crt"
+if "%SOURCE%"=="" if not "%KONASTE_CA_BUNDLE%"=="" if exist "%KONASTE_CA_BUNDLE%" set "SOURCE=%KONASTE_CA_BUNDLE%"
+if "%SOURCE%"=="" if exist "%SystemRoot%\System32\curl-ca-bundle.crt" set "SOURCE=%SystemRoot%\System32\curl-ca-bundle.crt"
+if "%SOURCE%"=="" (
+    echo No se encontro un CA bundle para exportar.
+    exit /b 1
+)
+for %%D in ("%DEST%") do if not "%%~dpD"=="" if not exist "%%~dpD" mkdir "%%~dpD" >nul 2>&1
+copy /y "%SOURCE%" "%DEST%" >nul
+if errorlevel 1 (
+    echo No se pudo exportar el CA bundle.
+    exit /b 1
+)
+echo CA bundle exportado:
+echo   Origen:  %SOURCE%
+echo   Destino: %DEST%
+echo.
+echo Puedes usarlo asi:
+echo   set KONASTE_CA_BUNDLE=%DEST%
+echo   konaste-updater.exe --game sdvx --output C:\Games\SDVX
+goto :eof
+
+:fix_ca
+set "SOURCE="
+if exist "%SCRIPT_DIR%ca-bundle.crt" set "SOURCE=%SCRIPT_DIR%ca-bundle.crt"
+if "%SOURCE%"=="" if not "%KONASTE_CA_BUNDLE%"=="" if exist "%KONASTE_CA_BUNDLE%" set "SOURCE=%KONASTE_CA_BUNDLE%"
+if "%SOURCE%"=="" if exist "%SystemRoot%\System32\curl-ca-bundle.crt" set "SOURCE=%SystemRoot%\System32\curl-ca-bundle.crt"
+if "%SOURCE%"=="" (
+    echo No se encontro un CA bundle. Coloca ca-bundle.crt junto al updater.
+    exit /b 1
+)
+if not exist "%SCRIPT_DIR%ca-bundle.crt" (
+    copy /y "%SOURCE%" "%SCRIPT_DIR%ca-bundle.crt" >nul
+    echo ca-bundle.crt restaurado en: %SCRIPT_DIR%ca-bundle.crt
+) else (
+    echo ca-bundle.crt ya existe: %SCRIPT_DIR%ca-bundle.crt
+)
+set "KONASTE_CA_BUNDLE=%SCRIPT_DIR%ca-bundle.crt"
+echo KONASTE_CA_BUNDLE=%KONASTE_CA_BUNDLE%
+echo Listo. Usa run.cmd o ejecuta el binario con KONASTE_CA_BUNDLE configurado.
+goto :eof
+
 :usage
 echo Uso:
 echo   run.cmd start ^<game^> ^<output^> [jobs] [lang: es^|en^|ja]
 echo   run.cmd lang [es^|en^|ja]
+echo   run.cmd export-ca [ruta-destino]
+echo   run.cmd fix-ca
 echo   run.cmd pause
 echo   run.cmd resume
 echo   run.cmd stop
@@ -227,9 +285,12 @@ echo.
 echo Ejemplo:
 echo   run.cmd start sdvx "C:\Games\SDVX" 12 ja
 echo   run.cmd lang en
+echo   run.cmd export-ca .\ca-bundle.crt
+echo   run.cmd fix-ca
 echo.
 echo Variables opcionales:
-echo   KONASTE_UPDATER  ruta al binario (por defecto %BIN%)
-echo   KONASTE_SESSION  carpeta de estado (por defecto %SESSION%)
-echo   KONASTE_LANG     idioma inicial si no se guardó uno con 'lang'
+echo   KONASTE_UPDATER    ruta al binario (por defecto %BIN%)
+echo   KONASTE_SESSION    carpeta de estado (por defecto %SESSION%)
+echo   KONASTE_LANG       idioma inicial si no se guardo uno con 'lang'
+echo   KONASTE_CA_BUNDLE  ruta al bundle CA (auto-detectado si no se define)
 goto :eof

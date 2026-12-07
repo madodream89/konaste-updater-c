@@ -6,6 +6,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -48,6 +49,64 @@ static size_t write_mem(void *ptr, size_t size, size_t nmemb, void *userdata) {
     return n;
 }
 
+static int file_readable(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    return access(path, R_OK) == 0;
+#endif
+}
+
+static const char *find_ca_bundle(char *buf, size_t buf_len) {
+    const char *env = getenv("KONASTE_CA_BUNDLE");
+    if (file_readable(env)) return env;
+
+#ifdef _WIN32
+    {
+        char exe[MAX_PATH];
+        DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            char *slash = strrchr(exe, '\\');
+            char *fslash = strrchr(exe, '/');
+            if (!slash || (fslash && fslash > slash)) slash = fslash;
+            if (slash) {
+                *(slash + 1) = '\0';
+                snprintf(buf, buf_len, "%sca-bundle.crt", exe);
+                if (file_readable(buf)) return buf;
+            }
+        }
+    }
+    {
+        static const char *candidates[] = {
+            "C:\\Windows\\System32\\curl-ca-bundle.crt",
+            NULL
+        };
+        for (int i = 0; candidates[i]; i++) {
+            if (file_readable(candidates[i])) return candidates[i];
+        }
+    }
+#else
+    {
+        static const char *candidates[] = {
+            "/etc/ssl/certs/ca-certificates.crt",          /* Debian/Ubuntu */
+            "/etc/pki/tls/certs/ca-bundle.crt",            /* RHEL/Fedora/OpenMandriva */
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            "/etc/ssl/ca-bundle.pem",
+            "/etc/ssl/cert.pem",
+            NULL
+        };
+        for (int i = 0; candidates[i]; i++) {
+            if (file_readable(candidates[i])) return candidates[i];
+        }
+    }
+#endif
+    (void)buf;
+    (void)buf_len;
+    return NULL;
+}
+
 static Request *request_new(const HttpConfig *cfg, char *err, size_t err_len) {
     Request *r = calloc(1, sizeof(*r));
     if (!r) {
@@ -64,10 +123,13 @@ static Request *request_new(const HttpConfig *cfg, char *err, size_t err_len) {
     curl_easy_setopt(r->curl, CURLOPT_HTTPHEADER, r->headers);
     curl_easy_setopt(r->curl, CURLOPT_USERAGENT,
                      cfg && cfg->user_agent ? cfg->user_agent : "e-AMUSEMENT CLOUD AGENT");
-    /* Portable bundles can ship their own CA store. */
-    const char *ca_bundle = getenv("KONASTE_CA_BUNDLE");
-    if (ca_bundle && *ca_bundle)
-        curl_easy_setopt(r->curl, CURLOPT_CAINFO, ca_bundle);
+    /* Portable bundles can ship their own CA store. Also support common system paths. */
+    {
+        char ca_buf[4096];
+        const char *ca_bundle = find_ca_bundle(ca_buf, sizeof(ca_buf));
+        if (ca_bundle && *ca_bundle)
+            curl_easy_setopt(r->curl, CURLOPT_CAINFO, ca_bundle);
+    }
     curl_easy_setopt(r->curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(r->curl, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(r->curl, CURLOPT_TIMEOUT,

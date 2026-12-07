@@ -3,8 +3,29 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -z "${KONASTE_CA_BUNDLE:-}" ] && [ -f "$SCRIPT_DIR/ca-bundle.crt" ]; then
-    export KONASTE_CA_BUNDLE="$SCRIPT_DIR/ca-bundle.crt"
+find_system_ca() {
+    local c
+    for c in \
+        "${KONASTE_CA_BUNDLE:-}" \
+        "$SCRIPT_DIR/ca-bundle.crt" \
+        /etc/ssl/certs/ca-certificates.crt \
+        /etc/pki/tls/certs/ca-bundle.crt \
+        /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+        /etc/ssl/ca-bundle.pem \
+        /etc/ssl/cert.pem; do
+        if [ -n "$c" ] && [ -f "$c" ]; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ -z "${KONASTE_CA_BUNDLE:-}" ]; then
+    _ca="$(find_system_ca || true)"
+    if [ -n "$_ca" ]; then
+        export KONASTE_CA_BUNDLE="$_ca"
+    fi
 fi
 SESSION="${KONASTE_SESSION:-$SCRIPT_DIR/.konaste-session}"
 BIN="${KONASTE_UPDATER:-$SCRIPT_DIR/konaste-updater}"
@@ -23,6 +44,8 @@ usage() {
 Uso:
   $0 start <game> <output> [jobs] [es|en|ja] [extra args...]
   $0 lang [es|en|ja]
+  $0 export-ca [ruta-destino]
+  $0 fix-ca
   $0 pause
   $0 resume
   $0 stop
@@ -31,14 +54,17 @@ Uso:
 Ejemplo:
   $0 start sdvx "$HOME/Games/SDVX" 12 ja
   $0 lang en
+  $0 export-ca ./ca-bundle.crt
+  $0 fix-ca
   $0 pause
   $0 resume
   $0 status
 
 Variables opcionales:
-  KONASTE_UPDATER  ruta al binario (por defecto $BIN)
-  KONASTE_SESSION  carpeta de estado (por defecto $SESSION)
-  KONASTE_LANG     idioma inicial si no se guardó uno con 'lang'
+  KONASTE_UPDATER    ruta al binario (por defecto $BIN)
+  KONASTE_SESSION    carpeta de estado (por defecto $SESSION)
+  KONASTE_LANG       idioma inicial si no se guardó uno con 'lang'
+  KONASTE_CA_BUNDLE  ruta al bundle CA (auto-detectado si no se define)
 EOF
 }
 
@@ -215,13 +241,104 @@ status() {
     fi
 }
 
+resolve_ca_source() {
+    local c
+    for c in \
+        "$SCRIPT_DIR/ca-bundle.crt" \
+        /etc/pki/tls/certs/ca-bundle.crt \
+        /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+        /etc/ssl/certs/ca-certificates.crt \
+        /etc/ssl/ca-bundle.pem \
+        /etc/ssl/cert.pem; do
+        if [ -n "$c" ] && [ -f "$c" ]; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+export_ca() {
+    local dest="${1:-$PWD/ca-bundle.crt}"
+    local source=""
+    source="$(resolve_ca_source || true)"
+    if [ -z "$source" ]; then
+        echo "No se encontró un CA bundle para exportar."
+        return 1
+    fi
+    if [ -e "$dest" ] && [ "$(cd "$(dirname "$dest")" && pwd)/$(basename "$dest")" = "$(cd "$(dirname "$source")" && pwd)/$(basename "$source")" ]; then
+        echo "El destino es el mismo archivo de origen: $dest"
+        return 0
+    fi
+    mkdir -p "$(dirname "$dest")"
+    cp -f "$source" "$dest"
+    echo "CA bundle exportado:"
+    echo "  Origen:  $source"
+    echo "  Destino: $dest"
+    echo
+    echo "Puedes usarlo así:"
+    echo "  KONASTE_CA_BUNDLE='$dest' $BIN --game sdvx --output ~/Games/SDVX"
+}
+
+fix_ca() {
+    local target="/etc/ssl/certs/ca-certificates.crt"
+    local source=""
+    source="$(resolve_ca_source || true)"
+    if [ -z "$source" ]; then
+        echo "No se encontró un CA bundle del sistema."
+        return 1
+    fi
+    # Preferir el CA del sistema como origen del enlace; si no hay, usar el incluido.
+    local sys_source=""
+    for sys_source in \
+        /etc/pki/tls/certs/ca-bundle.crt \
+        /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+        /etc/ssl/ca-bundle.pem \
+        /etc/ssl/cert.pem; do
+        [ -f "$sys_source" ] && break
+        sys_source=""
+    done
+    if [ -n "$sys_source" ]; then
+        source="$sys_source"
+    fi
+
+    if [ -f "$target" ]; then
+        echo "Ya existe: $target"
+        echo "No se necesita reparación."
+        return 0
+    fi
+
+    echo "Se va a reparar la ruta del CA bundle esperada por konaste-updater."
+    echo "  Destino (enlace): $target"
+    echo "  Origen:           $source"
+    echo
+    echo "Esto crea un enlace (symlink); no reemplaza el certificado del sistema."
+    mkdir -p /etc/ssl/certs 2>/dev/null || true
+    if ln -sf "$source" "$target" 2>/dev/null; then
+        echo "Listo. CA bundle reparado."
+        return 0
+    fi
+    echo "Se requieren permisos de administrador (sudo)."
+    if command -v sudo >/dev/null 2>&1; then
+        sudo mkdir -p /etc/ssl/certs
+        sudo ln -sf "$source" "$target"
+        echo "Listo. CA bundle reparado."
+        return 0
+    fi
+    echo "No se pudo crear el enlace. Ejecuta manualmente como root:"
+    echo "  mkdir -p /etc/ssl/certs && ln -sf '$source' '$target'"
+    return 1
+}
+
 case "${1:-help}" in
-    start)  shift; start "$@" ;;
-    lang)   shift; set_lang "$@" ;;
-    pause)  pause ;;
-    resume) resume ;;
-    stop)   stop ;;
-    status) status ;;
+    start)     shift; start "$@" ;;
+    lang)      shift; set_lang "$@" ;;
+    export-ca) shift; export_ca "$@" ;;
+    fix-ca)    shift; fix_ca "$@" ;;
+    pause)     pause ;;
+    resume)    resume ;;
+    stop)      stop ;;
+    status)    status ;;
     help|-h|--help) usage ;;
     *) usage; exit 2 ;;
 esac
