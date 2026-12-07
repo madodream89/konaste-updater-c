@@ -11,13 +11,12 @@
 #include <unistd.h>
 #endif
 
-static char global_err[512];
-
 typedef struct {
     CURL *curl;
     struct curl_slist *headers;
     void (*reset)(void *);
     void *reset_data;
+    char errbuf[CURL_ERROR_SIZE];
 } Request;
 
 void http_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
@@ -137,7 +136,8 @@ static Request *request_new(const HttpConfig *cfg, char *err, size_t err_len) {
     curl_easy_setopt(r->curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(r->curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(r->curl, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(r->curl, CURLOPT_ERRORBUFFER, global_err);
+    r->errbuf[0] = '\0';
+    curl_easy_setopt(r->curl, CURLOPT_ERRORBUFFER, r->errbuf);
     if (cfg && cfg->proxy && *cfg->proxy)
         curl_easy_setopt(r->curl, CURLOPT_PROXY, cfg->proxy);
     if (cfg && cfg->cookie_file && *cfg->cookie_file)
@@ -159,16 +159,16 @@ static int perform_with_retry(Request *r, const HttpConfig *cfg,
     CURLcode rc = CURLE_OK;
     for (int i = 0; i < attempts; i++) {
         if (r->reset) r->reset(r->reset_data);
-        global_err[0] = '\0';
+        r->errbuf[0] = '\0';
         rc = curl_easy_perform(r->curl);
         if (rc == CURLE_OK) {
             long code = 0;
             curl_easy_getinfo(r->curl, CURLINFO_RESPONSE_CODE, &code);
             if (code >= 200 && code < 300) return 0;
-            snprintf(global_err, sizeof(global_err), "HTTP %ld", code);
+            snprintf(r->errbuf, sizeof(r->errbuf), "HTTP %ld", code);
         }
     }
-    snprintf(err, err_len, "%s", global_err[0] ? global_err : curl_easy_strerror(rc));
+    snprintf(err, err_len, "%s", r->errbuf[0] ? r->errbuf : curl_easy_strerror(rc));
     return -1;
 }
 
